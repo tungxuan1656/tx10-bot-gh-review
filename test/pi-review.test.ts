@@ -448,4 +448,31 @@ describe('createPiRunner', () => {
       'Pi review failed',
     )
   })
+
+  it('fails closed without spawning when bare PI_BIN cannot be resolved from absolute PATH entries', async () => {
+    vi.stubEnv('PATH', '')
+    const workingDirectory = await createPiTestWorkspace()
+    const { logger, runner } = createPiTestRunner({
+      bin: 'nonexistent-pi-binary-for-test',
+      timeoutMs: 5_000,
+    })
+
+    const outcome = await runner.review({
+      prompt: 'Review this diff',
+      inspection: piTestInspectionScope,
+      workingDirectory,
+    })
+
+    expect(outcome).toEqual({
+      ok: false,
+      reason: 'Pi executable could not be resolved to an absolute path.',
+    })
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'pi.failed',
+        reason: 'unresolved_binary',
+      }),
+      'Pi review failed',
+    )
+  })
 })

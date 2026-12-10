@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { buildInspectionCommand } from '../src/review/codex-completion.js'
-import { isSupportedPiVersion } from '../src/review/pi-completion.js'
+import {
+  captureIndependentGitDiff,
+  isSupportedPiVersion,
+  resolveVerifiedGitBin,
+} from '../src/review/pi-completion.js'
 import { runCommand } from '../src/review/workspace-git.js'
 import {
   buildPiEvents,
@@ -130,6 +134,7 @@ async function runPiCompletionReview(input: {
 }
 
 afterEach(async () => {
+  vi.unstubAllEnvs()
   vi.clearAllMocks()
   await cleanupPiTestArtifacts()
 })
@@ -421,6 +426,48 @@ describe('Pi review completion gate', () => {
     expect(isSupportedPiVersion('1.1.0')).toBe(true)
     expect(isSupportedPiVersion('1.9.0')).toBe(true)
     expect(isSupportedPiVersion('2.0.0')).toBe(true)
+  })
+
+  it('fails closed when Git cannot be resolved to an absolute executable path', async () => {
+    vi.stubEnv('PATH', '')
+    expect(resolveVerifiedGitBin('git', '')).toBeNull()
+    expect(resolveVerifiedGitBin('git', '.:relative/bin')).toBeNull()
+    expect(resolveVerifiedGitBin('/usr/bin/git', '')).toBe('/usr/bin/git')
+
+    const workingDirectory = await createPiTestWorkspace()
+    const outcome = await captureIndependentGitDiff({
+      gitBin: 'git',
+      inspection: piTestInspectionScope,
+      timeoutMs: 5_000,
+      workingDirectory,
+    })
+
+    expect(outcome).toEqual({
+      ok: false,
+      reason: 'Independent Git diff verification failed.',
+    })
+    expect(runCommand).not.toHaveBeenCalled()
+  })
+
+  it('never passes an empty PATH to independent Git diff when service PATH is unset', async () => {
+    vi.stubEnv('PATH', '')
+    vi.mocked(runCommand).mockResolvedValueOnce(patch)
+    const workingDirectory = await createPiTestWorkspace()
+
+    const outcome = await captureIndependentGitDiff({
+      gitBin: '/usr/bin/git',
+      inspection: piTestInspectionScope,
+      timeoutMs: 5_000,
+      workingDirectory,
+    })
+
+    expect(outcome).toEqual({ ok: true, output: patch })
+    expect(runCommand).toHaveBeenCalledWith(
+      expect.objectContaining({
+        bin: '/usr/bin/git',
+        env: { PATH: '/usr/bin:/bin' },
+      }),
+    )
   })
 
   it('does not reuse phase 1 bash evidence for phase 2', async () => {

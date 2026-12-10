@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { z } from 'zod'
 
 import type { CodexInspection } from './types.js'
@@ -10,6 +11,7 @@ import { resolveTrustedExecutable, sanitizePathEnv } from './pi-paths.js'
 import { runCommand } from './workspace-git.js'
 
 export const PI_MIN_VERSION = '1.1.0'
+const fallbackAbsolutePathEnv = '/usr/bin:/bin'
 
 const piEventSchema = z.looseObject({ type: z.string() })
 
@@ -104,12 +106,23 @@ export function detectPiFailureHint(output: string): string | undefined {
   return detectFailureHint(output)
 }
 
+export function resolveVerifiedGitBin(
+  bin: string,
+  envPath: string | undefined = process.env.PATH,
+): string | null {
+  const resolved = path.isAbsolute(bin)
+    ? bin
+    : resolveTrustedExecutable(bin, { envPath })
+  return path.isAbsolute(resolved) ? resolved : null
+}
+
 /**
  * Captures the ground-truth Git diff before spawning Pi so verification does
  * not depend on post-run workspace state.
  */
 export async function captureIndependentGitDiff(input: {
   abortSignal?: AbortSignal | undefined
+  gitBin?: string | undefined
   workingDirectory: string
   inspection: CodexInspection
   timeoutMs: number
@@ -125,8 +138,15 @@ export async function captureIndependentGitDiff(input: {
     input.workingDirectory,
     input.inspection,
   )
-  const trustedGitBin = resolveTrustedExecutable(required.bin)
-  const sanitizedPath = sanitizePathEnv(process.env.PATH) ?? ''
+  const trustedGitBin = resolveVerifiedGitBin(input.gitBin ?? required.bin)
+  if (!trustedGitBin) {
+    return {
+      ok: false,
+      reason: 'Independent Git diff verification failed.',
+    }
+  }
+
+  const sanitizedPath = sanitizePathEnv(process.env.PATH) ?? fallbackAbsolutePathEnv
 
   try {
     const output = await runCommand({

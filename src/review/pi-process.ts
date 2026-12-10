@@ -16,7 +16,6 @@ import {
   inspectPiCompletion,
 } from './pi-completion.js'
 import {
-  hasPathSeparator,
   resolveTrustedDirectory,
   sanitizePathEnv,
 } from './pi-paths.js'
@@ -104,10 +103,21 @@ export async function runPiPhase(input: {
     return { ok: false, reason: 'Pi review canceled.', cancelled: true }
   }
 
-  if (hasPathSeparator(input.bin) && !path.isAbsolute(input.bin)) {
-    throw new Error(
-      'PI_BIN with a path separator must be resolved to an absolute path before execution.',
+  if (!path.isAbsolute(input.bin)) {
+    input.logger.warn(
+      {
+        component: 'pi',
+        event: 'pi.failed',
+        phase: input.phaseLabel,
+        reason: 'unresolved_binary',
+        status: 'failed',
+      },
+      'Pi review failed',
     )
+    return {
+      ok: false,
+      reason: 'Pi executable could not be resolved to an absolute path.',
+    }
   }
 
   if (input.agentDir && !path.isAbsolute(input.agentDir)) {
@@ -227,7 +237,7 @@ export async function runPiPhase(input: {
     ...(input.agentDir ? ['--agent-dir', input.agentDir] : []),
   ]
 
-  const sanitizedPath = sanitizePathEnv(process.env.PATH)
+  const sanitizedPath = sanitizePathEnv(process.env.PATH) ?? '/usr/bin:/bin'
   const resolvedPiCodingAgentDir = process.env.PI_CODING_AGENT_DIR?.trim()
     ? resolveTrustedDirectory(process.env.PI_CODING_AGENT_DIR)
     : undefined
@@ -240,7 +250,7 @@ export async function runPiPhase(input: {
         process.env[key] === undefined ? [] : [[key, process.env[key]]],
       ),
     ),
-    ...(sanitizedPath ? { PATH: sanitizedPath } : {}),
+    PATH: sanitizedPath,
     ...(resolvedPiCodingAgentDir
       ? { PI_CODING_AGENT_DIR: resolvedPiCodingAgentDir }
       : {}),
