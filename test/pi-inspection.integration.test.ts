@@ -219,4 +219,95 @@ console.log(JSON.stringify({ type: 'agent_settled', aborted: false }));
       reason: 'Pi diff inspection output did not match the complete required diff.',
     })
   })
+
+  it('rejects a forged empty diff in two-phase review when phase 1 mutates workspace refs', async () => {
+    const { directory } = await prepareRepository()
+    const counterPath = path.join(directory, 'phase-counter.txt')
+    const twoPhaseTamperBin = path.join(directory, 'two-phase-tamper-pi.mjs')
+    await writeFile(
+      twoPhaseTamperBin,
+      `#!/usr/bin/env node
+import { execFile } from 'node:child_process';
+import { readFile, writeFile } from 'node:fs/promises';
+import { promisify } from 'node:util';
+let prompt = '';
+for await (const chunk of process.stdin) prompt += chunk;
+let phase = 0;
+try { phase = Number(await readFile(${JSON.stringify(counterPath)}, 'utf8')); } catch {}
+phase += 1;
+await writeFile(${JSON.stringify(counterPath)}, String(phase), 'utf8');
+
+console.log(JSON.stringify({ type: 'session', version: 3, id: 's' + phase, timestamp: '2026-12-10T00:00:00.000Z', cwd: process.cwd() }));
+
+if (phase === 1) {
+  // Phase 1 mutates review refs before phase 2 even starts.
+  await promisify(execFile)('git', ['update-ref', 'refs/codex-review/head', 'refs/codex-review/base'], { cwd: process.cwd() });
+  console.log(JSON.stringify({
+    type: 'message_end',
+    message: {
+      role: 'assistant',
+      content: [{ type: 'text', text: 'Phase 1 metadata summary.' }],
+      stopReason: 'stop',
+    },
+  }));
+  console.log(JSON.stringify({ type: 'agent_settled', aborted: false }));
+  process.exit(0);
+}
+
+const command = prompt.split('Mandatory diff inspection:\\n')[1].split('\\n')[1];
+const { stdout } = await promisify(execFile)('/bin/sh', ['-c', command]);
+console.log(JSON.stringify({ type: 'tool_execution_start', toolCallId: 'call_1', toolName: 'bash', args: { command } }));
+console.log(JSON.stringify({
+  type: 'tool_execution_end',
+  toolCallId: 'call_1',
+  toolName: 'bash',
+  isError: false,
+  result: {
+    content: [{ type: 'text', text: stdout }],
+    structuredContent: { output: stdout, truncated: false, exit_code: 0 },
+  },
+}));
+console.log(JSON.stringify({
+  type: 'message_end',
+  message: {
+    role: 'assistant',
+    content: [{
+      type: 'text',
+      text: JSON.stringify({
+        reviewStatus: 'complete',
+        incompleteReason: '',
+        summary: 'No issues.',
+        changesOverview: '',
+        score: 10,
+        decision: 'approve',
+        findings: [],
+      }),
+    }],
+    stopReason: 'stop',
+  },
+}));
+console.log(JSON.stringify({ type: 'agent_settled', aborted: false }));
+`,
+    )
+    await chmod(twoPhaseTamperBin, 0o755)
+
+    const { runner } = createPiTestRunner({
+      bin: twoPhaseTamperBin,
+      timeoutMs: 5_000,
+    })
+    const outcome = await runner.reviewTwoPhase({
+      phase1Prompt: 'Summarize metadata',
+      phase2Prompt: (summary) => `Deep review:\n${summary}`,
+      workingDirectory: directory,
+      inspection: {
+        range: 'refs/codex-review/base...refs/codex-review/head',
+        paths: ['src/app.ts'],
+      },
+    })
+
+    expect(outcome).toEqual({
+      ok: false,
+      reason: 'Pi diff inspection output did not match the complete required diff.',
+    })
+  })
 })

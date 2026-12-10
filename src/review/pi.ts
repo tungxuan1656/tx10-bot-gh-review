@@ -5,6 +5,7 @@ import {
   resolveTrustedDirectory,
   resolveTrustedExecutable,
 } from './pi-paths.js'
+import { captureIndependentGitDiff } from './pi-completion.js'
 import { runPiPhase } from './pi-process.js'
 
 function parsePiReviewOutput(input: {
@@ -205,6 +206,42 @@ export function createPiRunner(input: {
       )
 
       try {
+        // Capture the ground-truth diff before Phase 1 starts so mutations in
+        // Phase 1 cannot forge a matching diff in Phase 2.
+        const snapshot = await captureIndependentGitDiff({
+          abortSignal: chainedInput.abortSignal,
+          workingDirectory: chainedInput.workingDirectory,
+          inspection: chainedInput.inspection,
+          timeoutMs,
+        })
+
+        if (!snapshot.ok) {
+          if (snapshot.cancelled) {
+            logger.info(
+              {
+                component: 'pi',
+                durationMs: Date.now() - startedAt,
+                event: 'pi.canceled',
+                phase: 'pre_phase1',
+                status: 'canceled',
+              },
+              'Pi review canceled',
+            )
+            return snapshot
+          }
+          logger.warn(
+            {
+              component: 'pi',
+              event: 'pi.completion_gate_failed',
+              phase: 'pre_phase1',
+              reason: snapshot.reason,
+              status: 'failed',
+            },
+            'Pi completion gate failed',
+          )
+          return { ok: false, reason: snapshot.reason }
+        }
+
         const phase1Result = await runPiPhase({
           abortSignal: chainedInput.abortSignal,
           agentDir: resolvedAgentDir,
@@ -225,6 +262,7 @@ export function createPiRunner(input: {
           abortSignal: chainedInput.abortSignal,
           agentDir: resolvedAgentDir,
           bin: resolvedBin,
+          expectedDiffOutput: snapshot.output,
           inspection: chainedInput.inspection,
           logger,
           phaseLabel: 'phase2',

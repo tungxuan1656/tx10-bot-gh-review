@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { execFileSync } from 'node:child_process'
 
 import type { CodexInspection } from './types.js'
+import { resolveTrustedExecutable } from './pi-paths.js'
 import { shellQuotePath } from './prompt.js'
 import { runCommand } from './workspace-git.js'
 
@@ -27,7 +28,7 @@ function getInspectionGitBin(): string {
   // Apple's /usr/bin/git launcher invokes xcrun, which writes caches denied by read-only Codex.
   inspectionGitBin ??= process.platform === 'darwin'
     ? execFileSync('xcrun', ['--find', 'git'], { encoding: 'utf8', timeout: 5_000 }).trim()
-    : 'git'
+    : resolveTrustedExecutable('git')
   return inspectionGitBin
 }
 

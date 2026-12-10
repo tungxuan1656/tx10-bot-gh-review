@@ -424,6 +424,7 @@ describe('Pi review completion gate', () => {
   })
 
   it('does not reuse phase 1 bash evidence for phase 2', async () => {
+    vi.mocked(runCommand).mockResolvedValue(patch)
     const workingDirectory = await createPiTestWorkspace()
     const { binPath } = await createTwoPhaseFakePiBinary({
       workingDirectory,

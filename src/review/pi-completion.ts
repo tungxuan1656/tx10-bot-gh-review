@@ -6,6 +6,7 @@ import {
   matchesInspectionCommand,
 } from './codex-completion.js'
 import { detectFailureHint } from './codex-output.js'
+import { resolveTrustedExecutable, sanitizePathEnv } from './pi-paths.js'
 import { runCommand } from './workspace-git.js'
 
 export const PI_MIN_VERSION = '1.1.0'
@@ -108,24 +109,48 @@ export function detectPiFailureHint(output: string): string | undefined {
  * not depend on post-run workspace state.
  */
 export async function captureIndependentGitDiff(input: {
+  abortSignal?: AbortSignal | undefined
   workingDirectory: string
   inspection: CodexInspection
   timeoutMs: number
-}): Promise<{ ok: true; output: string } | { ok: false; reason: string }> {
+}): Promise<
+  | { ok: true; output: string }
+  | { ok: false; reason: string; cancelled?: boolean }
+> {
+  if (input.abortSignal?.aborted) {
+    return { ok: false, reason: 'Pi review canceled.', cancelled: true }
+  }
+
   const required = buildInspectionCommand(
     input.workingDirectory,
     input.inspection,
   )
+  const trustedGitBin = resolveTrustedExecutable(required.bin)
+  const sanitizedPath = sanitizePathEnv(process.env.PATH) ?? ''
 
   try {
     const output = await runCommand({
-      bin: required.bin,
+      abortSignal: input.abortSignal,
+      bin: trustedGitBin,
       args: required.args,
       cwd: input.workingDirectory,
+      env: { PATH: sanitizedPath },
       timeoutMs: input.timeoutMs,
     })
+    if (input.abortSignal?.aborted) {
+      return { ok: false, reason: 'Pi review canceled.', cancelled: true }
+    }
+    if (typeof output !== 'string') {
+      return {
+        ok: false,
+        reason: 'Independent Git diff verification failed.',
+      }
+    }
     return { ok: true, output }
   } catch {
+    if (input.abortSignal?.aborted) {
+      return { ok: false, reason: 'Pi review canceled.', cancelled: true }
+    }
     return {
       ok: false,
       reason: 'Independent Git diff verification failed.',

@@ -15,7 +15,11 @@ import {
   detectPiFailureHint,
   inspectPiCompletion,
 } from './pi-completion.js'
-import { hasPathSeparator, sanitizePathEnv } from './pi-paths.js'
+import {
+  hasPathSeparator,
+  resolveTrustedDirectory,
+  sanitizePathEnv,
+} from './pi-paths.js'
 import { shellQuotePath } from './prompt.js'
 
 export type PiPhaseResult =
@@ -38,8 +42,6 @@ const allowedPiEnvironmentKeys = [
   'SystemRoot',
   'WINDIR',
   'PATHEXT',
-  'PI_CODING_AGENT_DIR',
-  'PI_PACKAGE_DIR',
   'PI_CACHE_RETENTION',
   'OPENAI_API_KEY',
   'OPENAI_BASE_URL',
@@ -89,6 +91,7 @@ export async function runPiPhase(input: {
   abortSignal: AbortSignal | undefined
   agentDir: string | undefined
   bin: string
+  expectedDiffOutput?: string
   inspection?: CodexInspection
   logger: AppLogger
   phaseLabel: string
@@ -123,16 +126,34 @@ export async function runPiPhase(input: {
       ? buildInspectionCommand(input.workingDirectory, input.inspection)
       : null
 
-  // Capture the ground-truth diff before spawning Pi so verification does not
-  // rely on post-run workspace state.
-  let expectedDiffOutput: string | undefined
-  if (input.validateJson && input.inspection) {
+  // Capture the ground-truth diff before spawning Pi when not already captured
+  // by an outer multi-phase review.
+  let expectedDiffOutput = input.expectedDiffOutput
+  if (
+    input.validateJson &&
+    input.inspection &&
+    expectedDiffOutput === undefined
+  ) {
     const snapshot = await captureIndependentGitDiff({
+      abortSignal: input.abortSignal,
       workingDirectory: input.workingDirectory,
       inspection: input.inspection,
       timeoutMs: input.timeoutMs,
     })
     if (!snapshot.ok) {
+      if (snapshot.cancelled) {
+        input.logger.info(
+          {
+            component: 'pi',
+            durationMs: Date.now() - startedAt,
+            event: 'pi.canceled',
+            phase: input.phaseLabel,
+            status: 'canceled',
+          },
+          'Pi review canceled',
+        )
+        return snapshot
+      }
       input.logger.warn(
         {
           component: 'pi',
@@ -180,6 +201,20 @@ export async function runPiPhase(input: {
     input.phaseLabel,
   )
 
+  if (input.abortSignal?.aborted) {
+    input.logger.info(
+      {
+        component: 'pi',
+        durationMs: Date.now() - startedAt,
+        event: 'pi.canceled',
+        phase: input.phaseLabel,
+        status: 'canceled',
+      },
+      'Pi review canceled',
+    )
+    return { ok: false, reason: 'Pi review canceled.', cancelled: true }
+  }
+
   const args = [
     '--mode',
     'json',
@@ -193,6 +228,12 @@ export async function runPiPhase(input: {
   ]
 
   const sanitizedPath = sanitizePathEnv(process.env.PATH)
+  const resolvedPiCodingAgentDir = process.env.PI_CODING_AGENT_DIR?.trim()
+    ? resolveTrustedDirectory(process.env.PI_CODING_AGENT_DIR)
+    : undefined
+  const resolvedPiPackageDir = process.env.PI_PACKAGE_DIR?.trim()
+    ? resolveTrustedDirectory(process.env.PI_PACKAGE_DIR)
+    : undefined
   const childEnv: Record<string, string> = {
     ...Object.fromEntries(
       allowedPiEnvironmentKeys.flatMap((key) =>
@@ -200,6 +241,10 @@ export async function runPiPhase(input: {
       ),
     ),
     ...(sanitizedPath ? { PATH: sanitizedPath } : {}),
+    ...(resolvedPiCodingAgentDir
+      ? { PI_CODING_AGENT_DIR: resolvedPiCodingAgentDir }
+      : {}),
+    ...(resolvedPiPackageDir ? { PI_PACKAGE_DIR: resolvedPiPackageDir } : {}),
   }
 
   input.logger.debug(

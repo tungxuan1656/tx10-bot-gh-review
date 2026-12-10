@@ -109,4 +109,22 @@ describe('workspace git helpers', () => {
       }),
     ).rejects.toThrow('Command timed out: node')
   })
+
+  it('cancels long-running commands when abortSignal fires', async () => {
+    const scriptPath = await createNodeScript('abort-sleep.mjs', [
+      '#!/usr/bin/env node',
+      'await new Promise((resolve) => setTimeout(resolve, 2_000))',
+    ])
+    const controller = new AbortController()
+    const commandPromise = runCommand({
+      abortSignal: controller.signal,
+      args: [scriptPath],
+      bin: 'node',
+      cwd: process.cwd(),
+      timeoutMs: 5_000,
+    })
+    setTimeout(() => controller.abort(), 30)
+
+    await expect(commandPromise).rejects.toThrow('Command canceled: node')
+  })
 })

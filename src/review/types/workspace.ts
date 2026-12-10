@@ -43,6 +43,7 @@ export type ChangedFile = {
 }
 
 export type RunCommandInput = {
+  abortSignal?: AbortSignal | undefined
   args: string[]
   bin: string
   cwd: string

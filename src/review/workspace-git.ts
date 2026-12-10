@@ -16,6 +16,11 @@ export function redactCommandOutput(text: string, redactions: string[]): string 
 }
 
 export async function runCommand(input: RunCommandInput): Promise<string> {
+  const commandLabel = `${input.bin} ${input.args[0] ?? ''}`.trim()
+  if (input.abortSignal?.aborted) {
+    throw new Error(`Command canceled: ${commandLabel}`)
+  }
+
   const child = spawn(input.bin, input.args, {
     cwd: input.cwd,
     env: {
@@ -35,10 +40,33 @@ export async function runCommand(input: RunCommandInput): Promise<string> {
     stderrChunks.push(chunk)
   })
 
+  let cancelled = false
+  let abortListener: (() => void) | undefined
+  const killChild = () => {
+    if (child.exitCode !== null) return
+    child.kill('SIGTERM')
+    const forceKill = setTimeout(() => {
+      if (child.exitCode === null) child.kill('SIGKILL')
+    }, 2_000)
+    forceKill.unref()
+  }
+
+  if (input.abortSignal) {
+    abortListener = () => {
+      cancelled = true
+      killChild()
+    }
+    input.abortSignal.addEventListener('abort', abortListener, { once: true })
+    if (input.abortSignal.aborted) {
+      cancelled = true
+      killChild()
+    }
+  }
+
   let timedOut = false
   const timeout = setTimeout(() => {
     timedOut = true
-    child.kill('SIGTERM')
+    killChild()
   }, input.timeoutMs)
 
   const exitCode = await new Promise<number | null>((resolve, reject) => {
@@ -46,6 +74,9 @@ export async function runCommand(input: RunCommandInput): Promise<string> {
     child.once('close', resolve)
   }).finally(() => {
     clearTimeout(timeout)
+    if (input.abortSignal && abortListener) {
+      input.abortSignal.removeEventListener('abort', abortListener)
+    }
   })
 
   const stdout = Buffer.concat(stdoutChunks).toString('utf8')
@@ -53,7 +84,10 @@ export async function runCommand(input: RunCommandInput): Promise<string> {
     Buffer.concat(stderrChunks).toString('utf8').trim(),
     input.redactions ?? [],
   )
-  const commandLabel = `${input.bin} ${input.args[0] ?? ''}`.trim()
+
+  if (cancelled) {
+    throw new Error(`Command canceled: ${commandLabel}`)
+  }
 
   if (timedOut) {
     throw new Error(`Command timed out: ${commandLabel}`)

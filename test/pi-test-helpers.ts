@@ -170,7 +170,7 @@ export async function createFakePiBinary(input: {
       '    args,',
       '    cwd: process.cwd(),',
       '    stdin,',
-      '    environment: Object.fromEntries(["GITHUB_TOKEN", "GITHUB_WEBHOOK_SECRET", "UNRELATED_SECRET", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "PI_CODING_AGENT_DIR", "HOME", "PATH"].map((key) => [key, process.env[key]])),',
+      '    environment: Object.fromEntries(["GITHUB_TOKEN", "GITHUB_WEBHOOK_SECRET", "UNRELATED_SECRET", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "PI_CODING_AGENT_DIR", "PI_PACKAGE_DIR", "HOME", "PATH"].map((key) => [key, process.env[key]])),',
       '  }),',
       ');',
       `process.stdout.write(${JSON.stringify(defaultStdout)});`,

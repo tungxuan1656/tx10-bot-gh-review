@@ -1,6 +1,8 @@
-import { mkdir, readFile, realpath } from 'node:fs/promises'
+import { access, mkdir, readFile, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { runCommand } from '../src/review/workspace-git.js'
 
 import {
   buildSuccessfulPiStdout,
@@ -113,13 +115,14 @@ describe('createPiRunner', () => {
     expect(capture.args).toContain(path.resolve('./custom-pi-agent'))
   })
 
-  it('strips relative and empty PATH entries and does not inherit GitHub or unrelated secrets', async () => {
+  it('resolves relative PI_CODING_AGENT_DIR and PI_PACKAGE_DIR, strips relative PATH entries, and does not inherit secrets', async () => {
     vi.stubEnv('GITHUB_TOKEN', 'github-secret-sentinel')
     vi.stubEnv('GITHUB_WEBHOOK_SECRET', 'webhook-secret-sentinel')
     vi.stubEnv('UNRELATED_SECRET', 'unrelated-secret-sentinel')
     vi.stubEnv('OPENAI_API_KEY', 'openai-auth-sentinel')
     vi.stubEnv('ANTHROPIC_API_KEY', 'anthropic-auth-sentinel')
-    vi.stubEnv('PI_CODING_AGENT_DIR', '/tmp/pi-agent-sentinel')
+    vi.stubEnv('PI_CODING_AGENT_DIR', './relative-pi-agent')
+    vi.stubEnv('PI_PACKAGE_DIR', './relative-pi-package')
     vi.stubEnv('PATH', `.${path.delimiter}${path.delimiter}relative/bin${path.delimiter}${process.env.PATH ?? '/usr/bin'}`)
 
     const workingDirectory = await createPiTestWorkspace()
@@ -147,13 +150,23 @@ describe('createPiRunner', () => {
       'anthropic-auth-sentinel',
     )
     expect(capture.environment.PI_CODING_AGENT_DIR).toBe(
-      '/tmp/pi-agent-sentinel',
+      path.resolve('./relative-pi-agent'),
+    )
+    expect(capture.environment.PI_PACKAGE_DIR).toBe(
+      path.resolve('./relative-pi-package'),
     )
     expect(capture.environment.HOME).toBe(process.env.HOME)
     const childPathEntries = (capture.environment.PATH ?? '').split(path.delimiter)
     expect(childPathEntries.every((entry) => path.isAbsolute(entry))).toBe(true)
     expect(childPathEntries).not.toContain('.')
     expect(childPathEntries).not.toContain('relative/bin')
+    expect(runCommand).toHaveBeenCalledWith(
+      expect.objectContaining({
+        env: {
+          PATH: expect.not.stringContaining('relative/bin') as string,
+        },
+      }),
+    )
   })
 
   it('chains phase 1 markdown summary into phase 2 and loads trusted workspace skills only in phase 2', async () => {
@@ -283,7 +296,47 @@ describe('createPiRunner', () => {
     )
   })
 
-  it('returns non-zero exit failures and detects model/rate-limit hints', async () => {
+  it('aborts before spawning Pi when canceled during pre-spawn Git diff capture', async () => {
+    const workingDirectory = await createPiTestWorkspace()
+    const { binPath, capturePath } = await createFakePiBinary({
+      workingDirectory,
+    })
+    const { logger, runner } = createPiTestRunner({
+      bin: binPath,
+      timeoutMs: 5_000,
+    })
+    const controller = new AbortController()
+
+    vi.mocked(runCommand).mockImplementationOnce((input) => {
+      expect(input.abortSignal).toBe(controller.signal)
+      controller.abort()
+      return Promise.resolve(piTestDiffOutput)
+    })
+
+    const outcome = await runner.review({
+      abortSignal: controller.signal,
+      prompt: 'Review this diff',
+      inspection: piTestInspectionScope,
+      workingDirectory,
+    })
+
+    expect(outcome).toEqual({
+      ok: false,
+      reason: 'Pi review canceled.',
+      cancelled: true,
+    })
+    await expect(access(capturePath)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(logger.info).toHaveBeenCalledWith(
+      expect.objectContaining({
+        component: 'pi',
+        event: 'pi.canceled',
+        status: 'canceled',
+      }),
+      'Pi review canceled',
+    )
+  })
+
+  it('returns non-zero exit failures and logs rate-limit failure hints', async () => {
     const workingDirectory = await createPiTestWorkspace()
     const rateLimitBin = await createFailingFakePiBinary({
       stderr: 'Error: 429 rate limit exceeded',
@@ -311,7 +364,10 @@ describe('createPiRunner', () => {
       }),
       'Pi review failed',
     )
+  })
 
+  it('detects unsupported model errors on non-zero exit', async () => {
+    const workingDirectory = await createPiTestWorkspace()
     const badModelBin = await createFailingFakePiBinary({
       stderr: 'Model "bad-model" not found.',
     })
@@ -333,7 +389,7 @@ describe('createPiRunner', () => {
     })
   })
 
-  it('accepts fenced JSON and rejects schema-invalid or non-JSON responses', async () => {
+  it('accepts fenced JSON output from single-phase review', async () => {
     const workingDirectory = await createPiTestWorkspace()
     const fencedBin = await createFakePiBinary({
       workingDirectory,
@@ -362,7 +418,10 @@ describe('createPiRunner', () => {
         workingDirectory,
       }),
     ).toMatchObject({ ok: true, result: { decision: 'approve', score: 8 } })
+  })
 
+  it('rejects schema-invalid or non-JSON responses', async () => {
+    const workingDirectory = await createPiTestWorkspace()
     const proseBin = await createFakePiBinary({
       workingDirectory,
       assistantText: 'Here is my review: looks great!',
