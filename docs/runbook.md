@@ -47,6 +47,14 @@ Expected response:
 - `failureHint=unsupported_model` means Codex rejected the selected model. Set `CODEX_MODEL` to a supported model or unset it and check the CLI configuration, then rebuild and restart the service before manually requesting review again. Errors may appear in JSON stdout with empty stderr; both streams are checked.
 - Confirm `resources/review-skills/` exists in the deployed service and can be copied into the temp workspace
 
+### Pi failure comment appears on the PR
+
+- Confirm `REVIEW_RUNNER=pi` and that `PI_BIN` resolves to a working Pi CLI binary (`pi --version`)
+- Confirm `pi --list-models` shows the configured default provider and model (from `~/.pi/agent/settings.json` and `~/.pi/agent/models.json`, or `PI_AGENT_DIR`)
+- Inspect service logs for `pi.failed` and `pi.completion_gate_failed` (including `failureHint`, `stderrTailPreview`, and `stdoutTailPreview`)
+- Pi runs with `--mode json --no-session --no-context-files --no-approve --exclude-tools edit,write` so it uses Pi's default model and user-installed extensions while ignoring untrusted PR-local `.pi/` configs and repo context files
+- Pi does not enforce an OS-level read-only sandbox; keep `GITHUB_TOKEN` and `GITHUB_WEBHOOK_SECRET` out of Pi's child environment (already stripped by the runner) and run under a least-privilege OS user or container
+
 ### No review was published
 
 - Confirm the event was `pull_request` with action `review_requested`

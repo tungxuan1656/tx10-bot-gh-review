@@ -52,7 +52,7 @@ export function buildInspectionCommand(workingDirectory: string, inspection: Cod
   return { command, bin, args }
 }
 
-function matchesInspectionCommand(actual: string, expected: string): boolean {
+export function matchesInspectionCommand(actual: string, expected: string): boolean {
   if (actual === expected) return true
   // Codex JSONL serializes shell argv using POSIX quoting, not just the inner command.
   const doubleQuoted = '"' + expected.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('$', '\\$').replaceAll('`', '\\`') + '"'

@@ -1,7 +1,7 @@
 import { loadConfig } from '../config.js'
 import { createLogger } from '../logger.js'
-import { createCodexRunner } from '../review/codex.js'
 import { createGitHubReviewPlatform } from '../review/github-platform.js'
+import { createReviewRunner } from '../review/runner.js'
 import { ReviewService } from '../review/service.js'
 import { createTemporaryReviewWorkspaceManager } from '../review/workspace.js'
 import { createServer } from './create-server.js'
@@ -10,19 +10,14 @@ const config = loadConfig()
 const logger = createLogger(config)
 
 const github = createGitHubReviewPlatform(config)
-const codex = createCodexRunner({
-  bin: config.codexBin,
-  logger,
-  ...(config.codexModel ? { model: config.codexModel } : {}),
-  timeoutMs: config.codexTimeoutMs,
-})
+const reviewRunner = createReviewRunner(config, logger)
 const workspaceManager = createTemporaryReviewWorkspaceManager({
   githubToken: config.githubToken,
   logger,
 })
 const reviewService = new ReviewService(
   github,
-  codex,
+  reviewRunner,
   workspaceManager,
   logger,
   config.githubBotLogin,
@@ -39,5 +34,8 @@ const app = createServer({
 })
 
 app.listen(config.port, () => {
-  logger.info({ port: config.port }, 'GitHub review bot listening')
+  logger.info(
+    { port: config.port, reviewRunner: config.reviewRunner },
+    'GitHub review bot listening',
+  )
 })

@@ -18,7 +18,10 @@ flowchart LR
 - **Review service** routes every normalized `pull_request` action to one of three outcomes: `trigger_review`, `ignored`, or `cancel_requested`. It enqueues all work into a single in-process global FIFO queue shared across repositories, triggers reviews only for `review_requested` (bot requested), ignores `synchronize`, and supports best-effort cancellation.
 - **GitHub review platform** authenticates with the machine-user token, checks idempotency markers, and submits reviews or fallback comments.
 - **Temporary workspace manager** creates a temporary git directory, fetches the exact `baseSha` and `headSha` with ancestry for merge-base comparison, checks out the PR head, replaces the PR-owned `.agents` tree with trusted `resources/review-skills/*` in `.agents/skills`, and prepares deterministic refs (`refs/codex-review/base` and `refs/codex-review/head`) for in-workspace git inspection.
-- **Codex runner** shells out to `codex exec --json --cd <workspace> --sandbox read-only` with a JSON Schema file, validates completion metadata and JSONL runtime events, and compares the model tool's full diff output with an independent read-only Git diff before allowing publication. It supports hard process cancellation for explicit cancellation requests.
+- **Review runner adapter (`REVIEW_RUNNER=codex|pi`)** implements the shared 1-phase/2-phase runner interface:
+  - **Codex runner** shells out to `codex exec --json --cd <workspace> --sandbox read-only` with a JSON Schema file, validates completion metadata and JSONL runtime events, and compares the model tool's full diff output with an independent read-only Git diff before allowing publication.
+  - **Pi runner** spawns `pi --mode json --no-session --no-context-files --no-approve --exclude-tools edit,write` in the temporary workspace directory (using Pi's configured default model and user-installed extensions, and explicitly passing `--skill <workspace>/.agents/skills` only for initial phase 2), verifies `agent_settled`, final assistant `stopReason=stop`, and matching `bash` tool execution evidence against the independent Git diff, and validates the final assistant response with Zod.
+  - Both runners support hard process cancellation (`SIGTERM` → `SIGKILL`) for explicit cancellation requests.
 
 ## Sequence Diagram
 
@@ -62,6 +65,6 @@ sequenceDiagram
 
 ## Boundaries
 
-- Prompts prohibit executing PR code, tests, or dependency installation. Codex commands use a read-only sandbox; this is not a guarantee that all readable host files are isolated. Use a dedicated OS account and limit access to secrets on the host.
+- Prompts prohibit executing PR code, tests, or dependency installation. Codex commands use a read-only sandbox; Pi disables `edit`/`write` tools, project trust (`--no-approve`), and PR repo context files (`--no-context-files`) while keeping Pi's configured user extensions and default model, and does not provide an OS-level sandbox. Neither guarantees full host filesystem isolation; use a dedicated OS account or container and limit access to secrets on the host.
 - The bot only reviews files that match the configured language filter and have patch hunks GitHub can comment on.
 - Distributed queues, durable state recovery after process restart, and observability dashboards are explicitly out of scope for the MVP.
