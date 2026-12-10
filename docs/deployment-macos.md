@@ -156,6 +156,36 @@ pm2 logs gh-bot-review --lines 50 --nostream
 
 A code-only restart preserves the existing PM2 environment. If environment variables changed, source `.env` and use `--update-env`. Cloudflare Tunnel does not need to be restarted for these code updates. After deployment, manually request one real PR review to verify GitHub access and Codex authentication; `/healthz` alone only proves HTTP availability.
 
+### Switching an Existing PM2 Process to Pi CLI
+
+If your macOS host already has Pi CLI `>= 1.1.0` configured (for example `/opt/homebrew/bin/pi` with `~/.pi/agent/settings.json`, `~/.pi/agent/models.json`, and your installed extensions):
+
+1. Verify Pi CLI version (`>= 1.1.0`) and default model under the same macOS user that runs PM2:
+
+   ```bash
+   pi --version
+   pi --list-models
+   ```
+
+2. Build, run the real-Pi smoke test (`pnpm smoke:pi` verifies `pi --version >= 1.1.0`, `agent_settled.aborted`, diff inspection, and JSON output end-to-end), and restart PM2 with `--update-env`:
+
+   ```bash
+   cd /path/to/the/runtime/checkout
+   pnpm install --frozen-lockfile
+   pnpm validate
+   pnpm build
+   pnpm smoke:pi
+   REVIEW_RUNNER=pi pm2 restart gh-bot-review --update-env
+   pm2 save
+   curl --fail http://127.0.0.1:43191/healthz
+   pm2 logs gh-bot-review --lines 50 --nostream
+   ```
+
+Notes:
+
+- Set `PI_BIN`, `PI_TIMEOUT_MS`, or `PI_AGENT_DIR` only if you need non-default values (relative paths are resolved against the service startup directory, never the PR checkout). The adapter uses Pi's configured default model and user-installed extensions automatically.
+- Pi keeps `bash` enabled without an OS-level sandbox. This PM2 setup is intended for trusted/internal repositories; for untrusted external PRs, do not store `.env` secrets readable by the Pi OS user and run Pi inside a dedicated OS account or container.
+
 ## 7. Configure PM2 Startup on macOS
 
 ```bash

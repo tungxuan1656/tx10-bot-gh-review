@@ -47,6 +47,14 @@ Expected response:
 - `failureHint=unsupported_model` means Codex rejected the selected model. Set `CODEX_MODEL` to a supported model or unset it and check the CLI configuration, then rebuild and restart the service before manually requesting review again. Errors may appear in JSON stdout with empty stderr; both streams are checked.
 - Confirm `resources/review-skills/` exists in the deployed service and can be copied into the temp workspace
 
+### Pi failure comment appears on the PR
+
+- Confirm `REVIEW_RUNNER=pi`, `PI_BIN` resolves to Pi CLI `>= 1.1.0` (`pi --version`), and `pnpm smoke:pi` passes on the host
+- Confirm `pi --list-models` shows the configured default provider and model (from `~/.pi/agent/settings.json` and `~/.pi/agent/models.json`, or `PI_AGENT_DIR`)
+- Inspect service logs for `pi.failed` and `pi.completion_gate_failed` (including `failureHint`, `stderrTailPreview`, and `stdoutTailPreview`); an error mentioning `agent_settled without a boolean aborted field` means Pi CLI is older than `1.1.0`
+- Pi runs with `--mode json --no-session --no-context-files --no-approve --exclude-tools edit,write` so it uses Pi's default model and user-installed extensions while ignoring untrusted PR-local `.pi/` configs and repo context files; the reference Git diff is captured before Pi starts
+- Pi keeps `bash` enabled and does not enforce an OS-level sandbox; `GITHUB_TOKEN`, `GITHUB_WEBHOOK_SECRET`, and relative `PATH` entries are stripped from Pi's child environment, and for untrusted PRs you should run under a separate OS user or container without access to service secrets
+
 ### No review was published
 
 - Confirm the event was `pull_request` with action `review_requested`

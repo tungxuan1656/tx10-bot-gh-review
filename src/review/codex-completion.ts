@@ -1,7 +1,9 @@
-import { z } from 'zod'
 import { execFileSync } from 'node:child_process'
+import path from 'node:path'
+import { z } from 'zod'
 
 import type { CodexInspection } from './types.js'
+import { resolveTrustedExecutable } from './pi-paths.js'
 import { shellQuotePath } from './prompt.js'
 import { runCommand } from './workspace-git.js'
 
@@ -24,11 +26,17 @@ const inspectionSchema = z.object({
 let inspectionGitBin: string | undefined
 
 function getInspectionGitBin(): string {
+  if (inspectionGitBin) {
+    return inspectionGitBin
+  }
   // Apple's /usr/bin/git launcher invokes xcrun, which writes caches denied by read-only Codex.
-  inspectionGitBin ??= process.platform === 'darwin'
+  const resolved = process.platform === 'darwin'
     ? execFileSync('xcrun', ['--find', 'git'], { encoding: 'utf8', timeout: 5_000 }).trim()
-    : 'git'
-  return inspectionGitBin
+    : resolveTrustedExecutable('git')
+  if (path.isAbsolute(resolved)) {
+    inspectionGitBin = resolved
+  }
+  return resolved
 }
 
 export function buildInspectionCommand(workingDirectory: string, inspection: CodexInspection): {
@@ -52,7 +60,7 @@ export function buildInspectionCommand(workingDirectory: string, inspection: Cod
   return { command, bin, args }
 }
 
-function matchesInspectionCommand(actual: string, expected: string): boolean {
+export function matchesInspectionCommand(actual: string, expected: string): boolean {
   if (actual === expected) return true
   // Codex JSONL serializes shell argv using POSIX quoting, not just the inner command.
   const doubleQuoted = '"' + expected.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('$', '\\$').replaceAll('`', '\\`') + '"'
