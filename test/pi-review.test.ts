@@ -89,13 +89,13 @@ describe('createPiRunner', () => {
     expect(capture.stdin).toContain('Strict JSON output requirement:')
   })
 
-  it('forwards optional agentDir flag when configured', async () => {
+  it('resolves relative agentDir against service startup cwd rather than PR workspace cwd', async () => {
     const workingDirectory = await createPiTestWorkspace()
     const { binPath, capturePath } = await createFakePiBinary({
       workingDirectory,
     })
     const { runner } = createPiTestRunner({
-      agentDir: '/tmp/custom-pi-agent',
+      agentDir: './custom-pi-agent',
       bin: binPath,
       timeoutMs: 5_000,
     })
@@ -110,16 +110,17 @@ describe('createPiRunner', () => {
 
     const capture = await readPiJsonFile<{ args: string[] }>(capturePath)
     expect(capture.args).toContain('--agent-dir')
-    expect(capture.args).toContain('/tmp/custom-pi-agent')
+    expect(capture.args).toContain(path.resolve('./custom-pi-agent'))
   })
 
-  it('keeps Pi auth/runtime environment but does not inherit GitHub or unrelated secrets', async () => {
+  it('strips relative and empty PATH entries and does not inherit GitHub or unrelated secrets', async () => {
     vi.stubEnv('GITHUB_TOKEN', 'github-secret-sentinel')
     vi.stubEnv('GITHUB_WEBHOOK_SECRET', 'webhook-secret-sentinel')
     vi.stubEnv('UNRELATED_SECRET', 'unrelated-secret-sentinel')
     vi.stubEnv('OPENAI_API_KEY', 'openai-auth-sentinel')
     vi.stubEnv('ANTHROPIC_API_KEY', 'anthropic-auth-sentinel')
     vi.stubEnv('PI_CODING_AGENT_DIR', '/tmp/pi-agent-sentinel')
+    vi.stubEnv('PATH', `.${path.delimiter}${path.delimiter}relative/bin${path.delimiter}${process.env.PATH ?? '/usr/bin'}`)
 
     const workingDirectory = await createPiTestWorkspace()
     const { binPath, capturePath } = await createFakePiBinary({
@@ -149,7 +150,10 @@ describe('createPiRunner', () => {
       '/tmp/pi-agent-sentinel',
     )
     expect(capture.environment.HOME).toBe(process.env.HOME)
-    expect(capture.environment.PATH).toBe(process.env.PATH)
+    const childPathEntries = (capture.environment.PATH ?? '').split(path.delimiter)
+    expect(childPathEntries.every((entry) => path.isAbsolute(entry))).toBe(true)
+    expect(childPathEntries).not.toContain('.')
+    expect(childPathEntries).not.toContain('relative/bin')
   })
 
   it('chains phase 1 markdown summary into phase 2 and loads trusted workspace skills only in phase 2', async () => {

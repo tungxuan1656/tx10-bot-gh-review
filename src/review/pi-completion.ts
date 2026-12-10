@@ -1,16 +1,16 @@
 import { z } from 'zod'
 
 import type { CodexInspection } from './types.js'
-import { buildInspectionCommand, matchesInspectionCommand } from './codex-completion.js'
+import {
+  buildInspectionCommand,
+  matchesInspectionCommand,
+} from './codex-completion.js'
 import { detectFailureHint } from './codex-output.js'
 import { runCommand } from './workspace-git.js'
 
-const piEventSchema = z.object({ type: z.string() }).passthrough()
+export const PI_MIN_VERSION = '1.1.0'
 
-const agentSettledSchema = z.object({
-  type: z.literal('agent_settled'),
-  aborted: z.boolean(),
-})
+const piEventSchema = z.looseObject({ type: z.string() })
 
 const contentBlockSchema = z.object({
   type: z.string(),
@@ -62,6 +62,31 @@ const toolExecutionEndSchema = z.object({
   }),
 })
 
+export function parseSemver(versionText: string): [number, number, number] | null {
+  const match = /\b(\d+)\.(\d+)\.(\d+)\b/.exec(versionText.trim())
+  if (!match) {
+    return null
+  }
+  const major = Number(match[1])
+  const minor = Number(match[2])
+  const patch = Number(match[3])
+  if (!Number.isInteger(major) || !Number.isInteger(minor) || !Number.isInteger(patch)) {
+    return null
+  }
+  return [major, minor, patch]
+}
+
+export function isSupportedPiVersion(versionText: string): boolean {
+  const parsed = parseSemver(versionText)
+  const minimum = parseSemver(PI_MIN_VERSION)
+  if (!parsed || !minimum) {
+    return false
+  }
+  if (parsed[0] !== minimum[0]) return parsed[0] > minimum[0]
+  if (parsed[1] !== minimum[1]) return parsed[1] > minimum[1]
+  return parsed[2] >= minimum[2]
+}
+
 export function detectPiFailureHint(output: string): string | undefined {
   const lower = output.toLowerCase()
 
@@ -78,16 +103,46 @@ export function detectPiFailureHint(output: string): string | undefined {
   return detectFailureHint(output)
 }
 
+/**
+ * Captures the ground-truth Git diff before spawning Pi so verification does
+ * not depend on post-run workspace state.
+ */
+export async function captureIndependentGitDiff(input: {
+  workingDirectory: string
+  inspection: CodexInspection
+  timeoutMs: number
+}): Promise<{ ok: true; output: string } | { ok: false; reason: string }> {
+  const required = buildInspectionCommand(
+    input.workingDirectory,
+    input.inspection,
+  )
+
+  try {
+    const output = await runCommand({
+      bin: required.bin,
+      args: required.args,
+      cwd: input.workingDirectory,
+      timeoutMs: input.timeoutMs,
+    })
+    return { ok: true, output }
+  } catch {
+    return {
+      ok: false,
+      reason: 'Independent Git diff verification failed.',
+    }
+  }
+}
+
 export type PiCompletionResult =
   | { ok: true; output: string }
   | { ok: false; reason: string; failureHint?: string }
 
-export async function inspectPiCompletion(input: {
+export function inspectPiCompletion(input: {
   stdout: string
   workingDirectory: string
   inspection?: CodexInspection
-  timeoutMs: number
-}): Promise<PiCompletionResult> {
+  expectedDiffOutput?: string
+}): PiCompletionResult {
   let events: z.infer<typeof piEventSchema>[]
   try {
     events = input.stdout
@@ -105,23 +160,26 @@ export async function inspectPiCompletion(input: {
     }
   }
 
-  const settledEvents = events.flatMap((event) => {
-    if (event.type !== 'agent_settled') return []
-    const parsed = agentSettledSchema.safeParse(event)
-    return parsed.success ? [parsed.data] : []
-  })
-
-  if (settledEvents.length === 0) {
+  const rawSettledEvents = events.filter((event) => event.type === 'agent_settled')
+  if (rawSettledEvents.length === 0) {
     return {
       ok: false,
       reason: 'Pi did not report a settled agent run.',
     }
   }
 
-  if (settledEvents.some((event) => event.aborted)) {
-    return {
-      ok: false,
-      reason: 'Pi reported an aborted agent run.',
+  for (const event of rawSettledEvents) {
+    if (typeof event.aborted !== 'boolean') {
+      return {
+        ok: false,
+        reason: `Pi emitted agent_settled without a boolean aborted field. Upgrade Pi CLI to >= ${PI_MIN_VERSION}.`,
+      }
+    }
+    if (event.aborted) {
+      return {
+        ok: false,
+        reason: 'Pi reported an aborted agent run.',
+      }
     }
   }
 
@@ -180,6 +238,13 @@ export async function inspectPiCompletion(input: {
     return { ok: true, output }
   }
 
+  if (input.expectedDiffOutput === undefined) {
+    return {
+      ok: false,
+      reason: 'Independent Git diff snapshot was not captured before Pi execution.',
+    }
+  }
+
   const required = buildInspectionCommand(
     input.workingDirectory,
     input.inspection,
@@ -218,7 +283,11 @@ export async function inspectPiCompletion(input: {
       }
 
       const structured = parsed.data.result.structuredContent
-      if (structured && structured.exit_code !== undefined && structured.exit_code !== 0) {
+      if (
+        structured &&
+        structured.exit_code !== undefined &&
+        structured.exit_code !== 0
+      ) {
         continue
       }
 
@@ -249,21 +318,7 @@ export async function inspectPiCompletion(input: {
     }
   }
 
-  let expectedOutput: string
-  try {
-    expectedOutput = await runCommand({
-      bin: required.bin,
-      args: required.args,
-      cwd: input.workingDirectory,
-      timeoutMs: input.timeoutMs,
-    })
-  } catch {
-    return {
-      ok: false,
-      reason: 'Independent Git diff verification failed.',
-    }
-  }
-
+  const expectedOutput = input.expectedDiffOutput
   if (
     !completedCommands.some(
       (command) => command.output.trimEnd() === expectedOutput.trimEnd(),

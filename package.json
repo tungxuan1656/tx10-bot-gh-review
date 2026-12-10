@@ -10,6 +10,7 @@
     "docs:check-links": "tsx scripts/check-doc-links.ts",
     "docs:lint": "markdownlint-cli2 \"README.md\" \"docs/**/*.md\"",
     "lint": "eslint src test scripts --ext .ts",
+    "smoke:pi": "tsx scripts/smoke-pi.ts",
     "start": "node dist/src/http/index.js",
     "test": "vitest run --exclude 'dist/**'",
     "test:watch": "vitest --exclude 'dist/**'",

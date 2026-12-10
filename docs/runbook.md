@@ -49,11 +49,11 @@ Expected response:
 
 ### Pi failure comment appears on the PR
 
-- Confirm `REVIEW_RUNNER=pi` and that `PI_BIN` resolves to a working Pi CLI binary (`pi --version`)
+- Confirm `REVIEW_RUNNER=pi`, `PI_BIN` resolves to Pi CLI `>= 1.1.0` (`pi --version`), and `pnpm smoke:pi` passes on the host
 - Confirm `pi --list-models` shows the configured default provider and model (from `~/.pi/agent/settings.json` and `~/.pi/agent/models.json`, or `PI_AGENT_DIR`)
-- Inspect service logs for `pi.failed` and `pi.completion_gate_failed` (including `failureHint`, `stderrTailPreview`, and `stdoutTailPreview`)
-- Pi runs with `--mode json --no-session --no-context-files --no-approve --exclude-tools edit,write` so it uses Pi's default model and user-installed extensions while ignoring untrusted PR-local `.pi/` configs and repo context files
-- Pi does not enforce an OS-level read-only sandbox; keep `GITHUB_TOKEN` and `GITHUB_WEBHOOK_SECRET` out of Pi's child environment (already stripped by the runner) and run under a least-privilege OS user or container
+- Inspect service logs for `pi.failed` and `pi.completion_gate_failed` (including `failureHint`, `stderrTailPreview`, and `stdoutTailPreview`); an error mentioning `agent_settled without a boolean aborted field` means Pi CLI is older than `1.1.0`
+- Pi runs with `--mode json --no-session --no-context-files --no-approve --exclude-tools edit,write` so it uses Pi's default model and user-installed extensions while ignoring untrusted PR-local `.pi/` configs and repo context files; the reference Git diff is captured before Pi starts
+- Pi keeps `bash` enabled and does not enforce an OS-level sandbox; `GITHUB_TOKEN`, `GITHUB_WEBHOOK_SECRET`, and relative `PATH` entries are stripped from Pi's child environment, and for untrusted PRs you should run under a separate OS user or container without access to service secrets
 
 ### No review was published
 

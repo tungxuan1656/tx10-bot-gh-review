@@ -2,6 +2,10 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { z } from 'zod'
+import {
+  resolveTrustedDirectory,
+  resolveTrustedExecutable,
+} from './review/pi-paths.js'
 import type { AppConfig } from './types/app.js'
 
 export type { AppConfig } from './types/app.js'
@@ -66,8 +70,12 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     codexBin: parsed.CODEX_BIN,
     codexModel: parsed.CODEX_MODEL,
     codexTimeoutMs: parsed.CODEX_TIMEOUT_MS,
-    piBin: parsed.PI_BIN,
-    piAgentDir: parsed.PI_AGENT_DIR,
+    piBin: resolveTrustedExecutable(parsed.PI_BIN, {
+      envPath: source.PATH,
+    }),
+    piAgentDir: parsed.PI_AGENT_DIR
+      ? resolveTrustedDirectory(parsed.PI_AGENT_DIR)
+      : undefined,
     piTimeoutMs: parsed.PI_TIMEOUT_MS,
     reviewApprovedLockEnabled: parsed.REVIEW_APPROVED_LOCK_ENABLED === 'true',
     reviewDiscussionCacheDir: parsed.REVIEW_DISCUSSION_CACHE_DIR,

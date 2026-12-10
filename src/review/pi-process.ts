@@ -10,7 +10,12 @@ import {
   summarizeOutput,
   summarizeOutputTail,
 } from './codex-output.js'
-import { detectPiFailureHint, inspectPiCompletion } from './pi-completion.js'
+import {
+  captureIndependentGitDiff,
+  detectPiFailureHint,
+  inspectPiCompletion,
+} from './pi-completion.js'
+import { hasPathSeparator, sanitizePathEnv } from './pi-paths.js'
 import { shellQuotePath } from './prompt.js'
 
 export type PiPhaseResult =
@@ -18,7 +23,6 @@ export type PiPhaseResult =
   | { ok: false; reason: string; cancelled?: boolean }
 
 const allowedPiEnvironmentKeys = [
-  'PATH',
   'HOME',
   'USER',
   'LOGNAME',
@@ -97,6 +101,18 @@ export async function runPiPhase(input: {
     return { ok: false, reason: 'Pi review canceled.', cancelled: true }
   }
 
+  if (hasPathSeparator(input.bin) && !path.isAbsolute(input.bin)) {
+    throw new Error(
+      'PI_BIN with a path separator must be resolved to an absolute path before execution.',
+    )
+  }
+
+  if (input.agentDir && !path.isAbsolute(input.agentDir)) {
+    throw new Error(
+      'PI_AGENT_DIR must be resolved to an absolute path before execution.',
+    )
+  }
+
   if (input.validateJson && !input.inspection) {
     throw new Error('JSON review requires a diff inspection scope.')
   }
@@ -106,6 +122,31 @@ export async function runPiPhase(input: {
     input.validateJson && input.inspection
       ? buildInspectionCommand(input.workingDirectory, input.inspection)
       : null
+
+  // Capture the ground-truth diff before spawning Pi so verification does not
+  // rely on post-run workspace state.
+  let expectedDiffOutput: string | undefined
+  if (input.validateJson && input.inspection) {
+    const snapshot = await captureIndependentGitDiff({
+      workingDirectory: input.workingDirectory,
+      inspection: input.inspection,
+      timeoutMs: input.timeoutMs,
+    })
+    if (!snapshot.ok) {
+      input.logger.warn(
+        {
+          component: 'pi',
+          event: 'pi.completion_gate_failed',
+          phase: input.phaseLabel,
+          reason: snapshot.reason,
+          status: 'failed',
+        },
+        'Pi completion gate failed',
+      )
+      return { ok: false, reason: snapshot.reason }
+    }
+    expectedDiffOutput = snapshot.output
+  }
 
   const prompt = [
     input.prompt,
@@ -151,6 +192,16 @@ export async function runPiPhase(input: {
     ...(input.agentDir ? ['--agent-dir', input.agentDir] : []),
   ]
 
+  const sanitizedPath = sanitizePathEnv(process.env.PATH)
+  const childEnv: Record<string, string> = {
+    ...Object.fromEntries(
+      allowedPiEnvironmentKeys.flatMap((key) =>
+        process.env[key] === undefined ? [] : [[key, process.env[key]]],
+      ),
+    ),
+    ...(sanitizedPath ? { PATH: sanitizedPath } : {}),
+  }
+
   input.logger.debug(
     {
       component: 'pi',
@@ -167,11 +218,7 @@ export async function runPiPhase(input: {
   const child = spawn(input.bin, args, {
     cwd: input.workingDirectory,
     stdio: ['pipe', 'pipe', 'pipe'],
-    env: Object.fromEntries(
-      allowedPiEnvironmentKeys.flatMap((key) =>
-        process.env[key] === undefined ? [] : [[key, process.env[key]]],
-      ),
-    ),
+    env: childEnv,
   })
 
   const stdoutChunks: Buffer[] = []
@@ -321,13 +368,17 @@ export async function runPiPhase(input: {
     }
   }
 
-  const completion = await inspectPiCompletion({
+  const completion = inspectPiCompletion({
     stdout,
     workingDirectory: input.workingDirectory,
     ...(input.validateJson && input.inspection
-      ? { inspection: input.inspection }
+      ? {
+          inspection: input.inspection,
+          ...(expectedDiffOutput !== undefined
+            ? { expectedDiffOutput }
+            : {}),
+        }
       : {}),
-    timeoutMs: input.timeoutMs,
   })
 
   if (!completion.ok) {

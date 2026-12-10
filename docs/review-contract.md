@@ -56,9 +56,9 @@ Changes overview:
 Every JSON review phase must pass all of these checks before publishing:
 
 - `reviewStatus` is `complete`, with an empty `incompleteReason`. `incomplete` and `blocked` require a non-empty explanation and produce a neutral failure comment, regardless of findings or decision.
-- Codex emits valid JSONL with `turn.completed`, no `turn.failed`, and no fatal `error` event. Pi emits valid JSONL with `agent_settled` (`aborted=false`) and a final assistant `message_end` with `stopReason=stop` and non-empty text. Exit code zero alone is insufficient.
+- Codex emits valid JSONL with `turn.completed`, no `turn.failed`, and no fatal `error` event. Pi (`>= 1.1.0`) emits valid JSONL with `agent_settled` (`aborted=false`) and a final assistant `message_end` with `stopReason=stop` and non-empty text. Exit code zero alone is insufficient.
 - The current JSON phase has a completed command-execution event for the exact mandatory diff command with exit code zero (`item.completed` / `command_execution` in Codex, or correlated `tool_execution_start` + `tool_execution_end` for `bash` with `isError=false` in Pi). Phase-one evidence and model-written claims do not count.
-- Its output matches an independent, read-only Git diff for the same workspace, refs, and literal file paths. Wrong ranges, piped commands, missing output, and truncated diffs fail closed.
+- Its output matches an independent, read-only Git diff for the same workspace, refs, and literal file paths (for Pi, captured by the service **before** spawning Pi so post-run workspace mutations cannot forge a match). Wrong ranges, piped commands, missing output, and truncated diffs fail closed.
 
 The runner appends the mandatory command to the prompt. It disables external diff helpers, text conversion, and colors. Initial/full-PR fallback inspections use `base...head`; re-review inspections use `previous..head`. An empty delta is allowed only after a successful matching inspection.
 

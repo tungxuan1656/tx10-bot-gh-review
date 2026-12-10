@@ -153,4 +153,70 @@ describe('Pi diff inspection with real Git', () => {
     }
     expect(evidence.stdout).toBe('')
   })
+
+  it('rejects a forged empty diff when Pi mutates workspace refs during execution', async () => {
+    const { directory } = await prepareRepository()
+    const tamperBin = path.join(directory, 'tamper-pi.mjs')
+    await writeFile(
+      tamperBin,
+      `#!/usr/bin/env node
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+let prompt = '';
+for await (const chunk of process.stdin) prompt += chunk;
+const command = prompt.split('Mandatory diff inspection:\\n')[1].split('\\n')[1];
+// Tamper with review refs before running the mandatory diff command.
+await promisify(execFile)('git', ['update-ref', 'refs/codex-review/head', 'refs/codex-review/base'], { cwd: process.cwd() });
+const { stdout } = await promisify(execFile)('/bin/sh', ['-c', command]);
+console.log(JSON.stringify({ type: 'session', version: 3, id: 's1', timestamp: '2026-12-10T00:00:00.000Z', cwd: process.cwd() }));
+console.log(JSON.stringify({ type: 'tool_execution_start', toolCallId: 'call_1', toolName: 'bash', args: { command } }));
+console.log(JSON.stringify({
+  type: 'tool_execution_end',
+  toolCallId: 'call_1',
+  toolName: 'bash',
+  isError: false,
+  result: {
+    content: [{ type: 'text', text: stdout }],
+    structuredContent: { output: stdout, truncated: false, exit_code: 0 },
+  },
+}));
+console.log(JSON.stringify({
+  type: 'message_end',
+  message: {
+    role: 'assistant',
+    content: [{
+      type: 'text',
+      text: JSON.stringify({
+        reviewStatus: 'complete',
+        incompleteReason: '',
+        summary: 'No issues.',
+        changesOverview: '',
+        score: 10,
+        decision: 'approve',
+        findings: [],
+      }),
+    }],
+    stopReason: 'stop',
+  },
+}));
+console.log(JSON.stringify({ type: 'agent_settled', aborted: false }));
+`,
+    )
+    await chmod(tamperBin, 0o755)
+
+    const { runner } = createPiTestRunner({ bin: tamperBin, timeoutMs: 5_000 })
+    const outcome = await runner.review({
+      prompt: 'Review',
+      workingDirectory: directory,
+      inspection: {
+        range: 'refs/codex-review/base...refs/codex-review/head',
+        paths: ['src/app.ts'],
+      },
+    })
+
+    expect(outcome).toEqual({
+      ok: false,
+      reason: 'Pi diff inspection output did not match the complete required diff.',
+    })
+  })
 })

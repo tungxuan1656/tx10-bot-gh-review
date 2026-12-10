@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { buildInspectionCommand } from '../src/review/codex-completion.js'
+import { isSupportedPiVersion } from '../src/review/pi-completion.js'
 import { runCommand } from '../src/review/workspace-git.js'
 import {
   buildPiEvents,
@@ -394,6 +395,32 @@ describe('Pi review completion gate', () => {
       'Pi completion gate failed',
     )
     expect(logger.error).not.toHaveBeenCalled()
+  })
+
+  it('rejects Pi 1.0.x agent_settled missing boolean aborted with an upgrade hint', async () => {
+    const { outcome } = await runPiCompletionReview({
+      stdoutBuilder: (command) =>
+        buildPiEvents([
+          makeStart(command),
+          makeEnd(patch),
+          makeAssistant(JSON.stringify(completeResult)),
+          { type: 'agent_settled' },
+        ]),
+    })
+    expect(outcome).toEqual({
+      ok: false,
+      reason:
+        'Pi emitted agent_settled without a boolean aborted field. Upgrade Pi CLI to >= 1.1.0.',
+    })
+  })
+
+  it('validates minimum supported Pi CLI semver (>= 1.1.0)', () => {
+    expect(isSupportedPiVersion('1.0.9')).toBe(false)
+    expect(isSupportedPiVersion('0.9.5')).toBe(false)
+    expect(isSupportedPiVersion('invalid')).toBe(false)
+    expect(isSupportedPiVersion('1.1.0')).toBe(true)
+    expect(isSupportedPiVersion('1.9.0')).toBe(true)
+    expect(isSupportedPiVersion('2.0.0')).toBe(true)
   })
 
   it('does not reuse phase 1 bash evidence for phase 2', async () => {

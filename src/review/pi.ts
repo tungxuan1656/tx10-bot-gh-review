@@ -1,6 +1,10 @@
 import type { AppLogger } from '../types/app.js'
 import { codexReviewResultSchema, reviewResultSchema } from './types.js'
 import type { CodexInspection, CodexReviewOutcome, CodexRunner } from './types.js'
+import {
+  resolveTrustedDirectory,
+  resolveTrustedExecutable,
+} from './pi-paths.js'
 import { runPiPhase } from './pi-process.js'
 
 function parsePiReviewOutput(input: {
@@ -95,6 +99,10 @@ export function createPiRunner(input: {
   timeoutMs?: number
 }): CodexRunner {
   const timeoutMs = input.timeoutMs ?? 900_000
+  const resolvedBin = resolveTrustedExecutable(input.bin)
+  const resolvedAgentDir = input.agentDir
+    ? resolveTrustedDirectory(input.agentDir)
+    : undefined
 
   return {
     async review(
@@ -128,8 +136,8 @@ export function createPiRunner(input: {
       try {
         const phaseResult = await runPiPhase({
           abortSignal: reviewInput.abortSignal,
-          agentDir: input.agentDir,
-          bin: input.bin,
+          agentDir: resolvedAgentDir,
+          bin: resolvedBin,
           inspection: reviewInput.inspection,
           logger,
           phaseLabel: 'single',
@@ -199,8 +207,8 @@ export function createPiRunner(input: {
       try {
         const phase1Result = await runPiPhase({
           abortSignal: chainedInput.abortSignal,
-          agentDir: input.agentDir,
-          bin: input.bin,
+          agentDir: resolvedAgentDir,
+          bin: resolvedBin,
           logger,
           phaseLabel: 'phase1',
           prompt: chainedInput.phase1Prompt,
@@ -215,8 +223,8 @@ export function createPiRunner(input: {
 
         const phase2Result = await runPiPhase({
           abortSignal: chainedInput.abortSignal,
-          agentDir: input.agentDir,
-          bin: input.bin,
+          agentDir: resolvedAgentDir,
+          bin: resolvedBin,
           inspection: chainedInput.inspection,
           logger,
           phaseLabel: 'phase2',
