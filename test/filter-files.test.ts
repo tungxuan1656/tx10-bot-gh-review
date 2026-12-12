@@ -11,6 +11,29 @@ describe('isReviewableFilePath', () => {
     expect(isReviewableFilePath('app/main.py')).toBe(true)
   })
 
+  it.each([
+    'src/main.c',
+    'include/main.h',
+    'src/main.cc',
+    'src/main.cpp',
+    'src/main.cxx',
+    'include/main.hh',
+    'include/main.hpp',
+    'include/main.hxx',
+    'src/Program.cs',
+    'cmd/app/main.go',
+    'src/main.rs',
+    'app/Main.kt',
+    'build.gradle.kts',
+    'app/index.php',
+    'app/main.rb',
+    'app/ReaderView.swift',
+    'lib/main.dart',
+    'migrations/001_init.sql',
+  ])('accepts %s for review', (path) => {
+    expect(isReviewableFilePath(path)).toBe(true)
+  })
+
   it('accepts markdown and config files', () => {
     expect(isReviewableFilePath('README.md')).toBe(true)
     expect(isReviewableFilePath('docs/review-contract.md')).toBe(true)

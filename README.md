@@ -6,7 +6,7 @@ AI Code Review Bot is a machine-user GitHub reviewer powered by Codex CLI or Pi 
 
 - Repository or organization webhook ingestion
 - Single global FIFO queue for all repositories and pull requests
-- Diff filtering for `.js`, `.jsx`, `.ts`, `.tsx`, `.py`, and `.java`
+- Diff filtering for supported file types, including Swift, Go, Rust, and Kotlin (see the [file selection policy](docs/review-contract.md#file-selection-policy))
 - Temporary git workspace checkout at the webhook `headSha`
 - Review skill bundle injection from `resources/review-skills/*` into the temp workspace `.agents/skills`
 - Pull request discussion context fetch (GraphQL-first, REST fallback) persisted as `pr-review-comments.md` and referenced by the prompt for in-workspace reading

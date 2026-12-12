@@ -131,7 +131,7 @@ describe('workspace prepare helpers', () => {
     })
   })
 
-  it('prepares artifacts, skips empty patches, and writes workspace metadata', async () => {
+  it('prepares Swift artifacts, skips empty patches, and writes workspace metadata', async () => {
     const logger = createLogger()
     const workingDirectory = await createWorkspaceDirectory()
     runCommandMock
@@ -139,19 +139,24 @@ describe('workspace prepare helpers', () => {
       .mockResolvedValueOnce('') // remote add head
       .mockResolvedValueOnce('') // checkout
       .mockResolvedValueOnce(
-        ['M', 'src/app.ts', 'M', 'README.md', 'M', 'package-lock.json'].join('\0') +
-          '\0',
+        [
+          'M', 'app/ReaderView.swift', 'M', 'README.md', 'M', 'package-lock.json',
+        ].join('\0') + '\0',
       ) // name-status
-      .mockResolvedValueOnce('@@ -1 +1 @@\n-old\n+new') // app patch
+      .mockResolvedValueOnce('@@ -1 +1 @@\n-let title = "old"\n+let title = "new"') // Swift patch
       .mockResolvedValueOnce('   ') // readme patch, skipped
-      .mockResolvedValueOnce('export const value = "new"\n') // app content
-      .mockResolvedValueOnce('diff --git a/src/app.ts b/src/app.ts\n@@ -1 +1 @@') // final diff
+      .mockResolvedValueOnce('let title = "new"\n') // Swift content
+      .mockResolvedValueOnce(
+        'diff --git a/app/ReaderView.swift b/app/ReaderView.swift\n@@ -1 +1 @@',
+      ) // final diff
 
     const result = await prepareWorkspaceArtifacts({
       context: createContext(),
       logger: logger as never,
       options: undefined,
-      prInfo: createPrInfo(),
+      prInfo: createPrInfo({
+        changedFilePaths: ['app/ReaderView.swift', 'README.md', 'package-lock.json'],
+      }),
       projectRoot: '/tmp/project-root',
       runtime: createRuntime(),
       workingDirectory,
@@ -176,12 +181,12 @@ describe('workspace prepare helpers', () => {
     ])
     expect(result.reviewableFiles).toEqual([
       {
-        content: 'export const value = "new"\n',
-        path: 'src/app.ts',
-        patch: '@@ -1 +1 @@\n-old\n+new',
+        content: 'let title = "new"\n',
+        path: 'app/ReaderView.swift',
+        patch: '@@ -1 +1 @@\n-let title = "old"\n+let title = "new"',
       },
     ])
-    expect(result.diff).toContain('diff --git a/src/app.ts b/src/app.ts')
+    expect(result.diff).toContain('diff --git a/app/ReaderView.swift b/app/ReaderView.swift')
 
     const prInfoYaml = await readFile(
       path.join(workingDirectory, 'pr-info.yaml'),

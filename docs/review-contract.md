@@ -93,17 +93,19 @@ If Codex returns a `decision` that does not match the findings severity policy, 
 
 Review only:
 
-- `.js`
-- `.jsx`
-- `.ts`
-- `.tsx`
-- `.py`
-- `.java`
+- JavaScript and TypeScript: `.js`, `.jsx`, `.ts`, `.tsx`
+- Python and Java: `.py`, `.java`
+- C and C++ (including headers): `.c`, `.h`, `.cc`, `.cpp`, `.cxx`, `.hh`, `.hpp`, `.hxx`
+- C#, Go, and Rust: `.cs`, `.go`, `.rs`
+- Kotlin and Swift: `.kt`, `.kts`, `.swift`
+- PHP, Ruby, Dart, and SQL: `.php`, `.rb`, `.dart`, `.sql`
+- Shell, Markdown, JSON, and YAML: `.sh`, `.md`, `.json`, `.yml`, `.yaml`
+- Exact file names: `Dockerfile`, `Makefile`
 
 Skip:
 
 - `node_modules/`
 - `dist/`
 - `build/`
-- lockfiles
-- files without a reviewable patch
+- lockfiles and `.min.js` files
+- deleted files and files without a reviewable patch
